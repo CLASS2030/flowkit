@@ -1,0 +1,47 @@
+{
+  "programa": "Blender",
+  "verificado": "2026-12-19, FlowKit 0.2.0, 0.3.0 y 0.4.0, Blender 5.2.4; 0.8.0 vista_34 y encuadrar con confirmar",
+  "atajo_consola": "consola",
+  "atajo_volver": "volver_3d",
+  "atajo_encuadrar": "encuadrar",
+  "arranque": "blender_arranque.py",
+  "atajos": {
+    "vista_frente": [{"tecla": "numpad1"}],
+    "vista_atras": [{"tecla": "numpad1", "mods": ["ctrl"]}],
+    "vista_derecha": [{"tecla": "numpad3"}],
+    "vista_izquierda": [{"tecla": "numpad3", "mods": ["ctrl"]}],
+    "vista_arriba": [{"tecla": "numpad7"}],
+    "vista_abajo": [{"tecla": "numpad7", "mods": ["ctrl"]}],
+    "vista_34": [
+      {"tecla": "numpad1"},
+      {"espera_ms": 60},
+      {"tecla": "numpad6"},
+      {"espera_ms": 60},
+      {"tecla": "numpad6"},
+      {"espera_ms": 60},
+      {"tecla": "numpad8"},
+      {"espera_ms": 60},
+      {"tecla": "numpad8"}
+    ],
+    "encuadrar": [
+      {"tecla": "f3", "confirmar": {"tipo": "cambio", "ms": 900, "reintento": 0}},
+      {"espera_ms": 120},
+      {"texto": "Frame All", "confirmar": {"tipo": "cambio", "ms": 900, "reintento": 0}},
+      {"espera_ms": 100},
+      {"tecla": "enter", "confirmar": {"tipo": "cambio", "ms": 1200, "reintento": 0}}
+    ],
+    "consola": [{"tecla": "f4", "mods": ["shift"]}],
+    "volver_3d": [{"tecla": "f5", "mods": ["shift"]}]
+  },
+  "notas": {
+    "cursor": "Los atajos van al area bajo el cursor: mover el cursor al centro del area 3D (mover / arrastrar / rueda con ventana lo hacen solos).",
+    "home": "La tecla Home por SendInput no encuadro en la prueba E1; usar el atajo encuadrar (F3 Frame All).",
+    "texto": "La escala menor a 0.75 no deja leer texto; para leer usar --recorte a escala 1.",
+    "lote": "capturar.py --lote mueve el mouse al centro del area 3D y deja la vista en la ultima tecla (abajo).",
+    "color": "En modo solido los materiales se ven grises por defecto; el script con mostrar_materiales() (blender_util) los pone a color.",
+    "geometria": "En scripts de verificacion llama a blender_util.lim()/separacion() o a bpy.context.view_layer.update() antes de medir piezas recien creadas (si no, falso negativo).",
+    "cerca_lejos": "Para ver de cerca: accion rueda con pasos positivos sobre el area 3D; para ver de lejos: pasos negativos; para orbitar: accion arrastrar con boton central y luego capturar.",
+    "vistas": "vista_34 = frente + 2 pasos a la derecha (Numpad6) + 2 hacia arriba (Numpad8): vista 3/4 fija sin arrastre largo (el arrastre de E5 dejo la camara por debajo).",
+    "arranque": "ejecutar corre perfiles/blender_arranque.py antes del script: lee workspace, modo y areas, y deja Layout + Object."
+  }
+}

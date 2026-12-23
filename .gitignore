@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.freebuff/
+vistas/
+captura.png
+experimentos/

@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlowKit</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; overflow: hidden;
+    font: 12px/1.3 "Segoe UI", system-ui, sans-serif; }
+  #live { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain;
+    background: #000; display: block; transform-origin: 0 0; cursor: grab; touch-action: none; }
+  #live.arrastrando { cursor: grabbing; }
+  #vacio { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; color: #888; font-size: 13px; }
+  #bar { position: fixed; left: 8px; top: 8px; right: 8px; display: flex; align-items: center;
+    flex-wrap: wrap; gap: 6px 8px; padding: 6px 9px; border-radius: 9px;
+    background: rgba(18,18,20,.82); border: 1px solid rgba(255,255,255,.12);
+    transition: opacity .3s; z-index: 10; width: fit-content; max-width: calc(100vw - 34px); }
+  #bar.oculta { opacity: 0; pointer-events: none; }
+  #punto { width: 8px; height: 8px; border-radius: 50%; background: #e5484d;
+    box-shadow: 0 0 8px #e5484d; flex: none; animation: pulso 1.6s infinite; }
+  #punto.off { background: #777; box-shadow: none; animation: none; }
+  @keyframes pulso { 50% { opacity: .35; } }
+  #nombre { color: #7fd; font-weight: 600; }
+  #ver { color: #8a9; }
+  select, button, label { font: inherit; }
+  select { max-width: 44vw; background: #26282c; color: #eee; border: 1px solid #444;
+    border-radius: 6px; padding: 3px 6px; }
+  button { background: #26282c; color: #eee; border: 1px solid #444; border-radius: 6px;
+    padding: 3px 8px; cursor: pointer; }
+  button:hover { background: #33363b; }
+  label { color: #bbb; white-space: nowrap; user-select: none; }
+  #zoom { color: #ddd; font-variant-numeric: tabular-nums; min-width: 42px; text-align: center; }
+  #stats { color: #9fb3a8; font-variant-numeric: tabular-nums; white-space: nowrap; }
+</style>
+</head>
+<body>
+<img id="live" alt="Vista en vivo de FlowKit">
+<div id="vacio">Conectando con FlowKit&hellip;</div>
+<div id="bar">
+  <span id="punto" title="Flujo en vivo"></span>
+  <span id="nombre">FlowKit</span><span id="ver"></span>
+  <select id="pick" title="Que mostrar"></select>
+  <button id="refresh" title="Actualizar lista de ventanas">&#8635;</button>
+  <label title="Traer la ventana al frente al iniciar el flujo"><input id="frente" type="checkbox"> al frente</label>
+  <button id="ajustar" title="Ajustar a la ventana (doble clic en la imagen)">ajustar</button>
+  <button id="pausa" title="Pausar el flujo sin cerrar la pestana (ahorra CPU; seguir lo reanuda)">&#10074;&#10074; pausa</button>
+  <span id="zoom">100%</span>
+  <label title="Ver flowkit/captura.png (la imagen que escribe la IA) en vez del flujo en vivo"><input id="modoPng" type="checkbox"> captura.png</label>
+  <span id="stats">conectando&hellip;</span>
+</div>
+<script>
+(function () {
+  const q = new URLSearchParams(location.search);
+  const tokenApi = q.get('token') || '';
+  if (tokenApi) {
+    const fetchReal = window.fetch.bind(window);
+    window.fetch = (url, opts) => {
+      if (typeof url === 'string' && (url.startsWith('/flowkit/') || url === 'version')) {
+        url += (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(tokenApi);
+      }
+      return fetchReal(url, opts);
+    };
+  }
+  const img = document.getElementById('live');
+  const bar = document.getElementById('bar');
+  const pick = document.getElementById('pick');
+  const stats = document.getElementById('stats');
+  const vacio = document.getElementById('vacio');
+  const punto = document.getElementById('punto');
+  const chkFrente = document.getElementById('frente');
+  const chkPng = document.getElementById('modoPng');
+  const zoomEl = document.getElementById('zoom');
+  const btnPausa = document.getElementById('pausa');
+  let pausaManual = false;
+
+  let modo = (q.get('modo') || '').toLowerCase();
+  let hwnd = q.get('hwnd') || '';
+  let titulo = q.get('titulo') || '';
+  let cfg = {};
+  let imagenPng = 'captura.png';
+  let enPng = false;
+  let versionPng = null;
+  let timerPng = null;
+  let timerStats = null;
+  let timerReintento = null;
+  let vivoDesde = 0, vivoCaido = false;
+  if (q.get('png') === '1') { enPng = true; chkPng.checked = true; }
+  if (q.get('frente') === '1') chkFrente.checked = true;
+
+  // ---- zoom y desplazamiento (rueda, arrastre, doble clic) ----
+  let z = 1, tx = 0, ty = 0;
+  function aplicarZoom() {
+    img.style.transform = (z === 1 && tx === 0 && ty === 0) ? ''
+      : 'translate(' + tx + 'px,' + ty + 'px) scale(' + z + ')';
+    zoomEl.textContent = Math.round(z * 100) + '%';
+  }
+  function resetZoom() { z = 1; tx = 0; ty = 0; aplicarZoom(); }
+  function zoomEn(cx, cy, nz) {
+    nz = Math.min(8, Math.max(1, nz));
+    const ux = (cx - tx) / z, uy = (cy - ty) / z;
+    z = nz; tx = cx - ux * z; ty = cy - uy * z;
+    if (z === 1) { tx = 0; ty = 0; }
+    aplicarZoom();
+  }
+  img.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    zoomEn(e.clientX, e.clientY, z * Math.exp(-e.deltaY * 0.0015));
+    despertar();
+  }, { passive: false });
+  let arrastre = null;
+  img.addEventListener('pointerdown', (e) => {
+    if (z === 1) return;
+    arrastre = { x: e.clientX, y: e.clientY, tx: tx, ty: ty };
+    img.classList.add('arrastrando');
+    try { img.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  img.addEventListener('pointermove', (e) => {
+    if (!arrastre) return;
+    tx = arrastre.tx + (e.clientX - arrastre.x);
+    ty = arrastre.ty + (e.clientY - arrastre.y);
+    aplicarZoom();
+  });
+  function finArrastre(e) {
+    if (!arrastre) return;
+    arrastre = null;
+    img.classList.remove('arrastrando');
+    try { img.releasePointerCapture(e.pointerId); } catch (err) {}
+  }
+  img.addEventListener('pointerup', finArrastre);
+  img.addEventListener('pointercancel', finArrastre);
+  img.addEventListener('dblclick', (e) => {
+    if (z > 1) resetZoom(); else zoomEn(e.clientX, e.clientY, 2.5);
+  });
+  document.getElementById('ajustar').addEventListener('click', resetZoom);
+  addEventListener('keydown', (e) => {
+    if (e.target && e.target.tagName === 'SELECT') return;
+    if (e.key === '+' || e.key === '=') zoomEn(innerWidth / 2, innerHeight / 2, z * 1.25);
+    else if (e.key === '-' || e.key === '_') zoomEn(innerWidth / 2, innerHeight / 2, z / 1.25);
+    else if (e.key === '0') resetZoom();
+  });
+
+  // ---- barra que se oculta ----
+  let timerBarra = 0;
+  function despertar() {
+    bar.classList.remove('oculta');
+    clearTimeout(timerBarra);
+    timerBarra = setTimeout(() => bar.classList.add('oculta'), 2800);
+  }
+  addEventListener('mousemove', despertar);
+  addEventListener('touchstart', despertar, { passive: true });
+  addEventListener('keydown', despertar);
+  bar.addEventListener('pointerenter', () => clearTimeout(timerBarra));
+  bar.addEventListener('pointerleave', despertar);
+  despertar();
+
+  // ---- textos de estado ----
+  function mostrarVacio(txt) {
+    vacio.textContent = txt || '';
+    vacio.style.display = txt ? 'flex' : 'none';
+  }
+  function etiquetaActual() {
+    if (enPng) return imagenPng;
+    const o = pick.options[pick.selectedIndex];
+    return modo === 'ventana' ? ((o && o.dataset.titulo) || 'ventana') : 'pantalla completa';
+  }
+  function ponerTitulo() {
+    document.title = 'FlowKit ' + (document.getElementById('ver').textContent || '') + ' \u00b7 ' + etiquetaActual();
+  }
+
+  // ---- flujo MJPEG ----
+  function urlFlujo() {
+    const p = new URLSearchParams();
+    if (modo === 'ventana') {
+      p.set('modo', 'ventana');
+      if (hwnd) p.set('hwnd', hwnd); else if (titulo) p.set('titulo', titulo);
+    } else {
+      p.set('modo', 'pantalla');
+    }
+    if (chkFrente.checked) p.set('frente', '1');
+    p.set('t', String(Date.now()));
+    if (tokenApi) p.set('token', tokenApi);
+    return '/flowkit/stream?' + p.toString();
+  }
+  function oculto() { return document.visibilityState !== 'visible' || document.hidden === true; }
+  function enPausa() { return oculto() || pausaManual; }
+  function iniciarVivo(conservarZoom) {
+    if (enPng || enPausa()) return;
+    clearTimeout(timerReintento);
+    if (!conservarZoom) resetZoom();
+    vivoCaido = false;
+    vivoDesde = Date.now();
+    punto.classList.remove('off');
+    punto.title = 'Flujo en vivo';
+    stats.textContent = 'conectando\u2026';
+    mostrarVacio('');
+    img.src = urlFlujo();
+    ponerTitulo();
+  }
+  function detenerVivo() {
+    clearTimeout(timerReintento);
+    img.removeAttribute('src');
+    estiloHtml();
+  }
+  img.addEventListener('error', () => {
+    if (enPng) { mostrarVacio('No hay captura todavia. Escribe una imagen PNG en la carpeta de FlowKit.'); return; }
+    if (!img.getAttribute('src')) return;
+    vivoCaido = true;
+    punto.classList.add('off');
+    stats.textContent = 'sin flujo';
+    mostrarVacio('Sin conexion con el flujo de FlowKit. Reintentando\u2026');
+    clearTimeout(timerReintento);
+    timerReintento = setTimeout(() => { if (!enPng) iniciarVivo(); }, 2000);
+  });
+
+  function estiloHtml() {
+    img.style.display = '';
+  }
+
+  // ---- modo captura.png (el de siempre) ----
+  async function revisarPng() {
+    if (enPausa()) return;
+    try {
+      const r = await fetch('/flowkit/estado', { cache: 'no-store' });
+      if (!r.ok) throw new Error('estado ' + r.status);
+      const e = await r.json();
+      if (!e.existe) {
+        mostrarVacio('No hay captura todavia. Escribe una imagen PNG en la carpeta de FlowKit.');
+        stats.textContent = 'sin captura';
+        return;
+      }
+      const v = e.mtime + ':' + e.bytes;
+      if (v !== versionPng) {
+        versionPng = v;
+        img.src = imagenPng + '?v=' + encodeURIComponent(v);
+      }
+      mostrarVacio('');
+    } catch (err) {
+      stats.textContent = 'servidor sin respuesta';
+    }
+  }
+  function reanudarPng() {
+    clearInterval(timerPng);
+    timerPng = setInterval(revisarPng, Math.max(200, +cfg.refresco_ms || 1000));
+    revisarPng();
+  }
+  function activarPng() {
+    enPng = true;
+    if (timerReintento) clearTimeout(timerReintento);
+    punto.classList.add('off');
+    punto.title = 'captura.png';
+    resetZoom();
+    versionPng = null;
+    clearInterval(timerPng);
+    timerPng = null;
+    if (!enPausa()) reanudarPng();
+    ponerTitulo();
+  }
+  function desactivarPng() {
+    enPng = false;
+    clearInterval(timerPng);
+    timerPng = null;
+    iniciarVivo();
+  }
+  chkPng.addEventListener('change', () => { if (chkPng.checked) activarPng(); else desactivarPng(); });
+
+  img.addEventListener('load', () => {
+    if (enPng) stats.textContent = 'captura.png \u00b7 ' + img.naturalWidth + '\u00d7' + img.naturalHeight;
+  });
+
+  // ---- estadisticas del flujo ----
+  async function pedirStats() {
+    if (enPausa()) return;
+    try {
+      const s = await (await fetch('/flowkit/stats', { cache: 'no-store' })).json();
+      if (enPng) return;
+      if (s.streaming) {
+        vivoCaido = false;
+        punto.classList.remove('off');
+        mostrarVacio('');
+        stats.textContent = s.fps.toFixed(1) + ' fps \u00b7 ' + s.ancho + '\u00d7' + s.alto + ' \u00b7 ' + Math.round(s.bytes / 1024) + ' KB';
+      } else if (!vivoCaido && Date.now() - vivoDesde > 2500) {
+        stats.textContent = 'sin flujo';
+      }
+    } catch (e) {
+      if (!enPng) { stats.textContent = 'servidor detenido'; punto.classList.add('off'); }
+    }
+  }
+
+  // ---- ventanas ----
+  function llenarVentanas(d) {
+    pick.innerHTML = '';
+    const full = new Option('Pantalla completa', 'pantalla');
+    full.dataset.titulo = 'pantalla completa';
+    full.dataset.app = '';
+    pick.add(full);
+    for (const w of (d.ventanas || [])) {
+      const o = new Option(w.titulo.slice(0, 64) + ' \u2014 ' + w.app + ' ' + w.ancho + '\u00d7' + w.alto, String(w.hwnd));
+      o.dataset.titulo = w.titulo;
+      o.dataset.app = w.app;
+      pick.add(o);
+    }
+  }
+  async function cargarVentanas() {
+    try {
+      const d = await (await fetch('/flowkit/ventanas', { cache: 'no-store' })).json();
+      llenarVentanas(d);
+      // resolver seleccion inicial
+      if (modo === 'ventana' && !hwnd && titulo) {
+        const t = titulo.toLowerCase();
+        const m = [...pick.options].find(o => o.value !== 'pantalla' &&
+          (o.dataset.titulo.toLowerCase().includes(t) || o.dataset.app.toLowerCase().includes(t)));
+        if (m) hwnd = m.value; else modo = '';
+      }
+      if (!modo) {
+        modo = hwnd ? 'ventana' : 'pantalla';
+        const vv = (cfg.vivo_ventana || '').toLowerCase();
+        if (modo === 'pantalla' && vv) {
+          const m = [...pick.options].find(o => o.value !== 'pantalla' &&
+            (o.dataset.titulo.toLowerCase().includes(vv) || o.dataset.app.toLowerCase().includes(vv)));
+          if (m) { modo = 'ventana'; hwnd = m.value; }
+        }
+      }
+      if (modo === 'ventana' && ![...pick.options].some(o => o.value === hwnd)) {
+        modo = 'pantalla'; hwnd = ''; titulo = '';
+      }
+      pick.value = modo === 'ventana' ? hwnd : 'pantalla';
+    } catch (e) {
+      stats.textContent = 'sin respuesta';
+    }
+  }
+  pick.addEventListener('change', () => {
+    if (pick.value === 'pantalla') { modo = 'pantalla'; hwnd = ''; titulo = ''; }
+    else { modo = 'ventana'; hwnd = pick.value; titulo = ''; }
+    const u = new URL(location.href);
+    if (modo === 'ventana') { u.searchParams.set('modo', 'ventana'); u.searchParams.set('hwnd', hwnd); u.searchParams.delete('titulo'); }
+    else { u.searchParams.delete('modo'); u.searchParams.delete('hwnd'); u.searchParams.delete('titulo'); }
+    history.replaceState(null, '', u);
+    if (!enPng) iniciarVivo();
+  });
+  document.getElementById('refresh').addEventListener('click', async () => {
+    const antes = pick.value;
+    await cargarVentanas();
+    if ([...pick.options].some(o => o.value === antes)) pick.value = antes;
+    if (!enPng) { modo = pick.value === 'pantalla' ? 'pantalla' : 'ventana'; hwnd = modo === 'ventana' ? pick.value : ''; iniciarVivo(); }
+    despertar();
+  });
+
+  // ---- pausa cuando la pestana no se ve o con el boton (ahorra CPU: el flujo se corta y el servidor para) ----
+  function aplicarPausaManual() {
+    btnPausa.textContent = pausaManual ? '\u25B6 seguir' : '\u275A\u275A pausa';
+    if (pausaManual) {
+      clearTimeout(timerReintento);
+      if (!enPng) {
+        detenerVivo();
+        if (arrastre) { arrastre = null; img.classList.remove('arrastrando'); }
+        punto.classList.add('off');
+        stats.textContent = 'en pausa (manual)';
+      } else {
+        clearInterval(timerPng);
+        timerPng = null;
+        stats.textContent = 'en pausa (manual)';
+      }
+    } else if (!oculto()) {
+      if (enPng) reanudarPng(); else iniciarVivo(true);
+    }
+  }
+  btnPausa.addEventListener('click', () => { pausaManual = !pausaManual; aplicarPausaManual(); });
+  function aplicarVisibilidad() {
+    if (oculto()) {
+      if (!enPng) {
+        detenerVivo();
+        if (arrastre) { arrastre = null; img.classList.remove('arrastrando'); }
+        punto.classList.add('off');
+        stats.textContent = 'en pausa';
+      } else {
+        clearInterval(timerPng);
+        timerPng = null;
+      }
+      clearTimeout(timerReintento);
+    } else if (enPng) {
+      if (!pausaManual) reanudarPng();
+    } else if (!pausaManual) {
+      iniciarVivo(true);  // al volver conserva el zoom y el desplazamiento
+    }
+  }
+  document.addEventListener('visibilitychange', aplicarVisibilidad);
+
+  // ---- arranque ----
+  async function cargarConfig() {
+    try {
+      const r = await fetch('config.json', { cache: 'no-store' });
+      if (r.ok) {
+        cfg = await r.json();
+        if (cfg.titulo) document.getElementById('nombre').textContent = cfg.titulo;
+        if (cfg.imagen) imagenPng = cfg.imagen;
+      }
+    } catch (e) {}
+    try {
+      const v = await fetch('version', { cache: 'no-store' });
+      if (v.ok) {
+        const d = await v.json();
+        document.getElementById('ver').textContent = d.version || '';
+        if (d.nombre) document.getElementById('nombre').textContent = d.nombre;
+      }
+    } catch (e) {}
+    await cargarVentanas();
+    ponerTitulo();
+    if (enPng) activarPng(); else iniciarVivo();
+    timerStats = setInterval(pedirStats, 1500);
+    setTimeout(pedirStats, 700);
+  }
+  // El flujo MJPEG nunca "termina" de cargar; si la imagen se pide antes del evento load,
+  // la navegacion se queda esperando indefinidamente. Por eso arrancamos despues de load.
+  function boot() { cargarConfig(); }
+  if (document.readyState === 'complete') boot();
+  else addEventListener('load', boot);
+  window.refreshLive = () => { versionPng = null; if (enPng && !enPausa()) revisarPng(); };
+})();
+</script>
+</body>
+</html>

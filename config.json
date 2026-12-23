@@ -1,0 +1,10 @@
+{
+  "nombre": "FlowKit",
+  "titulo": "FlowKit",
+  "imagen": "captura.png",
+  "refresco_ms": 1000,
+  "puerto": 8770,
+  "flujo_fps": 10,
+  "flujo_calidad": 68,
+  "vivo_ventana": "Blender"
+}
