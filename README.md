@@ -2,6 +2,9 @@
 
 **Version 0.10.3** · Solo Windows · Python 3 (sin dependencias)
 
+> **Proyecto incompleto y en pausa.** El desarrollo se detuvo en la versión
+> 0.10.3. Sirve como base funcional, pero faltan funciones y pruebas.
+
 FlowKit es una caja de herramientas local que permite a un agente de IA **ver y
 controlar el programa que esta abierto en el escritorio** (Blender, un editor de
 imagenes, un navegador...). No depende de MCP ni de un editor concreto:
